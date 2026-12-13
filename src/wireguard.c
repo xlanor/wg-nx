@@ -381,6 +381,7 @@ static void* recv_thread_func(void* arg) {
     WgTunnel* tun = (WgTunnel*)arg;
     wg_thread_set_affinity(WG_THREAD_NAME_RECV);
     uint64_t total_recv = 0;
+    uint64_t pool_drops = 0;
     uint64_t last_log = wg_time_now();
     static uint8_t fallback_packet[WG_MAX_PACKET_SIZE];
 
@@ -397,7 +398,7 @@ static void* recv_thread_func(void* arg) {
             if (received == WG_ERR_TIMEOUT) {
                 uint64_t now = wg_time_now();
                 if (now - last_log >= 5000000000ULL) {
-                    wg_log("recv: total=%llu idx=%08x", (unsigned long long)total_recv, tun->session.local_index);
+                    wg_log("recv: total=%llu pool_drops=%llu idx=%08x", (unsigned long long)total_recv, (unsigned long long)pool_drops, tun->session.local_index);
                     last_log = now;
                 }
                 continue;
@@ -413,7 +414,7 @@ static void* recv_thread_func(void* arg) {
         if ((total_recv & 127ULL) == 0) {
             uint64_t now = wg_time_now();
             if (now - last_log >= 5000000000ULL) {
-                wg_log("recv: total=%llu idx=%08x", (unsigned long long)total_recv, tun->session.local_index);
+                wg_log("recv: total=%llu pool_drops=%llu idx=%08x", (unsigned long long)total_recv, (unsigned long long)pool_drops, tun->session.local_index);
                 last_log = now;
             }
         }
@@ -517,10 +518,12 @@ static void* recv_thread_func(void* arg) {
             if (!retained) wg_recv_pool_release(&tun->recv_pool, slot);
         } else if (slot) {
             wg_recv_pool_release(&tun->recv_pool, slot);
+        } else {
+            pool_drops++;
         }
     }
 
-    wg_log("recv thread exiting, total=%llu", (unsigned long long)total_recv);
+    wg_log("recv thread exiting, total=%llu pool_drops=%llu", (unsigned long long)total_recv, (unsigned long long)pool_drops);
     return NULL;
 }
 
