@@ -15,6 +15,9 @@
 #include <errno.h>
 #include <fcntl.h>
 
+#define WG_SOCKET_RCVBUF_MAX 0x100000
+#define WG_SOCKET_RCVBUF_MIN 0x19000
+
 int wg_socket_open(WgTunnel* tun) {
     tun->socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (tun->socket_fd < 0)
@@ -23,8 +26,14 @@ int wg_socket_open(WgTunnel* tun) {
     int yes = 1;
     setsockopt(tun->socket_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
 
-    int rcvbuf = 0x19000;
-    setsockopt(tun->socket_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    int current = 0;
+    socklen_t current_len = sizeof(current);
+    if (getsockopt(tun->socket_fd, SOL_SOCKET, SO_RCVBUF, &current, &current_len) != 0)
+        current = 0;
+    for (int size = WG_SOCKET_RCVBUF_MAX; size > current && size >= WG_SOCKET_RCVBUF_MIN; size /= 2) {
+        if (setsockopt(tun->socket_fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size)) == 0)
+            break;
+    }
 
     int flags = fcntl(tun->socket_fd, F_GETFL, 0);
     if (flags >= 0) {
