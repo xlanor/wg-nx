@@ -17,6 +17,7 @@
 
 #define WG_SOCKET_RCVBUF_MAX 0x100000
 #define WG_SOCKET_RCVBUF_MIN 0x19000
+#define WG_SEND_WAIT_MS 1
 
 int wg_socket_open(WgTunnel* tun) {
     tun->socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -43,18 +44,21 @@ int wg_socket_open(WgTunnel* tun) {
     return WG_OK;
 }
 
+static ssize_t wg_socket_sendto(WgTunnel* tun, const void* data, size_t len) {
+    return sendto(tun->socket_fd, data, len, 0,
+                  (struct sockaddr*)&tun->endpoint, sizeof(tun->endpoint));
+}
+
 int wg_socket_send(WgTunnel* tun, const void* data, size_t len) {
-    for (int retry = 0; retry < 10; retry++) {
-        ssize_t sent = sendto(tun->socket_fd, data, len, 0,
-                              (struct sockaddr*)&tun->endpoint,
-                              sizeof(tun->endpoint));
-        if (sent >= 0)
-            return (int)sent;
-        if (errno != EAGAIN && errno != EWOULDBLOCK)
-            return WG_ERR_SOCKET;
-        wg_sleep_ms(1);
+    ssize_t sent = wg_socket_sendto(tun, data, len);
+    if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        struct pollfd pfd = { .fd = tun->socket_fd, .events = POLLOUT, .revents = 0 };
+        if (poll(&pfd, 1, WG_SEND_WAIT_MS) > 0 && (pfd.revents & POLLOUT))
+            sent = wg_socket_sendto(tun, data, len);
     }
-    return WG_ERR_SOCKET;
+    if (sent < 0)
+        return WG_ERR_SOCKET;
+    return (int)sent;
 }
 
 int wg_socket_recv(WgTunnel* tun, void* buf, size_t len, int timeout_ms) {
